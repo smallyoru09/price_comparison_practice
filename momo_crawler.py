@@ -38,7 +38,7 @@ MIN_SIMILARITY = 0.60
 MAX_PAGES = 10
 TOP_N = 10
 CONCURRENCY = 3
-EARLY_STOP = True
+EARLY_STOP = False
 ACCESSORIES = (
     ("保護殼", "手機殼", "保護套", "手機套", "防摔殼", "收納包", "收納盒", "case"),
     ("保護貼", "玻璃貼", "螢幕貼", "保護膜", "screen protector"),

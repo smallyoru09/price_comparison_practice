@@ -27,8 +27,8 @@ BASE_DIR = Path(__file__).resolve().parent
 PROFILE_DIR = BASE_DIR / "shopee_profile"
 OUTPUT_FILE = BASE_DIR / "shopee_results.json"
 
-MAX_PAGES = 10
-MAX_CONCURRENT_PAGES = 3
+MAX_PAGES = 8
+MAX_CONCURRENT_PAGES = 4
 
 PAGE_TIMEOUT = 10
 CHECK_INTERVAL = 0.5
@@ -38,7 +38,7 @@ STABLE_ROUNDS = 3
 TOP_N = 10
 
 MODEL_NAME = "BAAI/bge-small-zh-v1.5"
-SIMILARITY_THRESHOLD = 0.55
+SIMILARITY_THRESHOLD = 0.60
 BATCH_SIZE = 32
 
 RESULT_SELECTOR = ".shopee-search-item-result"
@@ -239,6 +239,7 @@ def normalize_products(snapshot):
             "platform": "Shopee",
             "name": name,
             "price": price,
+            "price_ambiguous": bool(re.search(r"\$\s*[\d,.]+\s*[-~～–]\s*\$?\s*\d", text)),
             "url": url
         }
 

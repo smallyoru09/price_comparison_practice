@@ -1,17 +1,4 @@
-# Python virtual environments
-.venv/
-.venv311/
-venv/
-
-# Python cache
+.venv*/
 __pycache__/
-*.pyc
-
-# Shopee browser profile
 shopee_profile/
-
-# Generated search results
 shopee_results.json
-
-# Environment variables
-.env

@@ -62,8 +62,8 @@ def parse_goods(html):
     return goods if isinstance(goods, list) else []
 
 
-def main():
-    keyword = input("請輸入商品名稱：").strip()
+def collect_products(keyword):
+    keyword = keyword.strip()
     if not keyword:
         print("請輸入有效關鍵字")
         return
@@ -78,7 +78,7 @@ def main():
         "accept-language": "zh-TW,zh;q=0.9,en;q=0.8,en-GB;q=0.7,en-US;q=0.6",
         "accept": "*/*",
     }
-    max_pages = 200
+    max_pages = 10
     goods = {}
     print("搜尋關鍵字：", keyword)
 
@@ -120,8 +120,7 @@ def main():
 
     print("累計取得商品數量：", len(goods))
     if not goods:
-        print("找不到商品列表。")
-        return
+        return []
 
     products = []
     for product_id, item in goods.items():
@@ -131,22 +130,14 @@ def main():
         if type(price) in (int, float) and price > 0 and isinstance(name, str) and name:
             products.append({"name": name, "price": price, "id": product_id})
 
-    print("有效商品數量：", len(products))
-    products.sort(key=lambda item: item["price"])
-    for index, item in enumerate(products[:10], start=1):
-        print("排名：", index)
-        print("商品名稱：", item["name"])
-        print("商品價格：NT$", item["price"])
-        print("商品編號：", item["id"])
-        print("商品網址：", f"https://24h.pchome.com.tw/prod/{item['id']}")
-        print("-" * 50)
+    for item in products:
+        item["url"] = f"https://24h.pchome.com.tw/prod/{item['id']}"
+    return products
 
-    if products:
-        print("本次取得的最低價商品：", products[0]["name"])
-        print("最低價格：", products[0]["price"])
-    else:
-        print("沒有有效商品")
 
+def main():
+    for item in sorted(collect_products(input("請輸入商品名稱：")) or [], key=lambda x: x["price"])[:10]:
+        print(item)
 
 if __name__ == "__main__":
     main()
