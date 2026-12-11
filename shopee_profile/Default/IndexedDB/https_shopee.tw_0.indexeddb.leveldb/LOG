@@ -1,3 +1,6 @@
-2026/12/11-12:58:16.033 2b9c Reusing MANIFEST C:\Users\user\Downloads\CODE\price_comparison_practice\shopee_profile\Default\IndexedDB\https_shopee.tw_0.indexeddb.leveldb/MANIFEST-000001
-2026/12/11-12:58:16.034 2b9c Recovering log #3
-2026/12/11-12:58:16.037 2b9c Reusing old log C:\Users\user\Downloads\CODE\price_comparison_practice\shopee_profile\Default\IndexedDB\https_shopee.tw_0.indexeddb.leveldb/000003.log 
+2026/12/11-13:03:32.140 2450 Reusing MANIFEST C:\Users\user\Downloads\CODE\price_comparison_practice\shopee_profile\Default\IndexedDB\https_shopee.tw_0.indexeddb.leveldb/MANIFEST-000001
+2026/12/11-13:03:32.140 2450 Recovering log #3
+2026/12/11-13:03:32.147 2450 Reusing old log C:\Users\user\Downloads\CODE\price_comparison_practice\shopee_profile\Default\IndexedDB\https_shopee.tw_0.indexeddb.leveldb/000003.log 
+2026/12/11-13:03:32.706 63d8 Level-0 table #5: started
+2026/12/11-13:03:32.717 63d8 Level-0 table #5: 1863941 bytes OK
+2026/12/11-13:03:32.719 63d8 Delete type=0 #3
