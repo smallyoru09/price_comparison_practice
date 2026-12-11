@@ -1,6 +1,0 @@
-2026/12/11-13:01:26.339 89d4 Reusing MANIFEST C:\Users\user\Downloads\CODE\price_comparison_practice\shopee_profile\Default\Local Storage\leveldb/MANIFEST-000001
-2026/12/11-13:01:26.339 89d4 Recovering log #4
-2026/12/11-13:01:26.341 89d4 Reusing old log C:\Users\user\Downloads\CODE\price_comparison_practice\shopee_profile\Default\Local Storage\leveldb/000004.log 
-2026/12/11-13:01:35.952 5634 Level-0 table #7: started
-2026/12/11-13:01:35.965 5634 Level-0 table #7: 22973 bytes OK
-2026/12/11-13:01:35.968 5634 Delete type=0 #4

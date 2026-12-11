@@ -1,18 +1,17 @@
-# Python 虛擬環境
+# Python virtual environments
 .venv/
 .venv311/
 venv/
-# Python 快取
+
+# Python cache
 __pycache__/
 *.pyc
-*.pyo
-# 環境變數及敏感資料
-.env
-.env.*
-# AI 模型快取
-fastembed_cache/
-.cache/
-# VS Code
-.vscode/
 
-shopee_profile
+# Shopee browser profile
+shopee_profile/
+
+# Generated search results
+shopee_results.json
+
+# Environment variables
+.env
