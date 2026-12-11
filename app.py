@@ -1,6 +1,6 @@
 import asyncio
 from typing import Literal
-from product_filter import matches_attributes, MIN_SIMILARITY
+from product_filter import match_product, MIN_SIMILARITY
 from price_normalizer import attributes
 import math
 import threading
@@ -19,10 +19,11 @@ lock = threading.Lock()
 
 class Search(BaseModel):
     keyword: str = Field(min_length=1, max_length=150)
-    kind: Literal['auto','fresh','long','flavored'] = 'auto'
+    mode: Literal['auto','exact','broad'] = 'auto'
     min_similarity: float = Field(default=0.60, ge=0.60, le=1)
-    min_ml: int = Field(default=0, ge=0)
-    pack: Literal['all','single','multi'] = 'all'
+    min_price: float = Field(default=0, ge=0)
+    max_price: float | None = Field(default=None, ge=0)
+    exclude_accessories: bool = True
     platforms: list[str] = Field(default_factory=lambda: ['MOMO','PChome','Shopee'])
 
 @app.get('/')
@@ -56,15 +57,13 @@ async def run_platform(platform, keyword, body):
             url = ''
         name = str(row['name'])
         score = float(row['similarity'])
-        if not math.isfinite(score) or score < body.min_similarity or not matches_attributes(keyword, name, body.kind):
+        if not math.isfinite(score) or not match_product(keyword, name, score, body.mode, body.exclude_accessories, body.min_similarity):
+            continue
+        if price < body.min_price or (body.max_price is not None and price > body.max_price):
             continue
         spec = attributes(name, price)
         if row.get('price_ambiguous'):
             spec['unit_price'] = None
-        if body.min_ml and (spec['unit'] != 'L' or spec['size'] * 1000 < body.min_ml):
-            continue
-        if body.pack != 'all' and (spec['quantity'] is None or (spec['quantity'] == 1) != (body.pack == 'single')):
-            continue
         result.append(dict(platform=platform, name=name, price=price, similarity=score, url=url, **spec))
     return result
 
@@ -74,6 +73,8 @@ def search(body: Search):
     platforms = list(dict.fromkeys(body.platforms))
     if not keyword or not platforms or any(p not in ('MOMO','PChome','Shopee') for p in platforms):
         raise HTTPException(400, '請輸入商品並選擇平台')
+    if body.max_price is not None and body.max_price < body.min_price:
+        raise HTTPException(400, "最高價格不得低於最低價格")
     if not lock.acquire(blocking=False):
         raise HTTPException(409, '已有搜尋進行中')
     async def run():
@@ -93,8 +94,6 @@ def search(body: Search):
     finally:
         lock.release()
 
-
-if __name__ == '__main__':
+if __name__ == "__main__":
     import uvicorn
-
-    uvicorn.run(app, host='127.0.0.1', port=8000, reload=False)
+    uvicorn.run(app, host="127.0.0.1", port=8000)

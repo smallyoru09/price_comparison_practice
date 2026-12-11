@@ -647,7 +647,7 @@ def filter_by_embedding(keyword, products):
 
         score = float(score)
 
-        if score >= SIMILARITY_THRESHOLD:
+        if np.isfinite(score):
 
             item = product.copy()
 

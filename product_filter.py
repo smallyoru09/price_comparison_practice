@@ -4,31 +4,29 @@ import unicodedata
 MIN_SIMILARITY = 0.60
 
 def normalize(text):
-    return unicodedata.normalize('NFKC', text).casefold()
+    return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
 
-MILK = ('牛奶', '牛乳', '鮮乳', '保久乳', '純乳', 'milk')
-FLAVORS = ('調味乳', '巧克力', '香蕉', '草莓', '咖啡', '奶茶', '麥芽', '果汁', '蘋果', '可可', '紅茶', '焙茶', '芒果', '美祿')
-OTHER = ('沐浴乳', '乳液', '奶粉', '燕麥奶', '豆奶', '杏仁奶', '奶精', '奶瓶', '造型', '水壺', '空瓶', '優酪乳')
+def tokens(text):
+    return re.findall(r"[a-z0-9]+|[\u3400-\u9fff]+", normalize(text))
 
-def milk_query(keyword):
-    q = normalize(keyword)
-    return any(t in q for t in MILK) and not any(t in q for t in OTHER)
-
-def matches_attributes(keyword, name, kind='auto'):
+def match_product(keyword, name, score, mode="auto", exclude=True, threshold=0.60):
     q, title = normalize(keyword), normalize(name)
-    if milk_query(q):
-        if not any(t in title for t in MILK):
-            return False
-        if any(t in title and t not in q for t in OTHER):
-            return False
-        flavored = any(t in title for t in FLAVORS)
-        if kind == 'flavored' and not flavored:
-            return False
-        if kind in ('fresh', 'long') or (kind == 'auto' and not any(t in q for t in FLAVORS)):
-            if flavored:
-                return False
-        if (kind == 'fresh' or '鮮乳' in q) and ('鮮乳' not in title or '保久乳' in title):
-            return False
-        if (kind == 'long' or '保久乳' in q) and ('保久乳' not in title or '鮮乳' in title):
-            return False
-    return True
+    main = re.split(r"加贈|贈送|隨附", title, maxsplit=1)[0]
+    qt, tt = tokens(q), set(tokens(main))
+    if not qt:
+        return False
+    compact = lambda s: re.sub(r"[^a-z0-9\u3400-\u9fff]", "", s)
+    exact = compact(q) in compact(main)
+    coverage = sum(t in tt if t.isascii() else t in main for t in qt) / len(qt)
+    # 型號、容量與版本不可只靠語意相似度。
+    required = [t for t in qt if any(c.isdigit() for c in t) or t in {"pro", "max", "ultra", "plus", "mini", "lite", "ti", "xt"}]
+    if required and not exact and (not all(t in tt for t in required) or coverage < 1):
+        return False
+    accessories = ("鼠貼", "防滑貼", "保護殼", "保護貼", "收納包", "替換芯", "濾芯", "滑鼠墊", "充電線", "空瓶", "造型水壺", "screen protector", "mouse skates", "grip tape")
+    if exclude and any(t in main and t not in q for t in accessories):
+        return False
+    if mode == "exact":
+        return exact or coverage == 1
+    if mode == "broad":
+        return exact or score >= threshold
+    return exact or (coverage == 1 and score >= threshold - 0.15) or (not required and score >= max(threshold, 0.75))

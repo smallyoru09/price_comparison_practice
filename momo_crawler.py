@@ -168,26 +168,7 @@ def model_ids(text):
 
 def relevant_products(keyword, products, model, query_vector):
     query = normalize(keyword)
-    storage = set(STORAGE.findall(query))
-    models = model_ids(query)
-    allowed_groups = {
-        i for i, group in enumerate(ACCESSORIES) if any(term in query for term in group)
-    }
-    candidates = []
-    for product in products:
-        title = normalize(product["name"])
-        # 先忽略贈品文字，避免贈送保護貼或不同容量的商品被誤判。
-        title = BUNDLE.sub("", title)
-        if models and not models.issubset(model_ids(title)):
-            continue
-        if storage and not storage.issubset(STORAGE.findall(title)):
-            continue
-        if any(
-            i not in allowed_groups and any(term in title for term in group)
-            for i, group in enumerate(ACCESSORIES)
-        ):
-            continue
-        candidates.append((product, title))
+    candidates = [(product, normalize(product["name"])) for product in products]
 
     if not candidates:
         return []
@@ -202,7 +183,7 @@ def relevant_products(keyword, products, model, query_vector):
             if not math.isfinite(score):
                 continue
             scores.append((score, product["name"]))
-            if score >= MIN_SIMILARITY or query == title:
+            if math.isfinite(score):
                 matches.append(dict(product, similarity=score))
         if not matches and scores:
             print("最高相似度候選（未達門檻，不列入排名）：")
