@@ -1,0 +1,16 @@
+# Python 虛擬環境
+.venv/
+.venv311/
+venv/
+# Python 快取
+__pycache__/
+*.pyc
+*.pyo
+# 環境變數及敏感資料
+.env
+.env.*
+# AI 模型快取
+fastembed_cache/
+.cache/
+# VS Code
+.vscode/
