@@ -1,3 +1,4 @@
+import asyncio
 import time
 import math
 import re
@@ -36,6 +37,8 @@ MODEL = "BAAI/bge-small-zh-v1.5"
 MIN_SIMILARITY = 0.60
 MAX_PAGES = 10
 TOP_N = 10
+CONCURRENCY = 3
+EARLY_STOP = True
 ACCESSORIES = (
     ("保護殼", "手機殼", "保護套", "手機套", "防摔殼", "收納包", "收納盒", "case"),
     ("保護貼", "玻璃貼", "螢幕貼", "保護膜", "screen protector"),
@@ -64,27 +67,63 @@ def search(keyword, page=1):
     return response.json(), response.status_code
 
 
-def collect_goods(keyword):
-    goods, seen = [], set()
-    for page in range(1, MAX_PAGES + 1):
-        result, status = search(keyword, page)
-        batch = result["rtnSearchData"].get("goodsInfoList", [])
-        if page == 1:
-            print(f"API 商品總數：{result.get('totalCnt', '未知')}")
-        if not batch:
+async def collect_matches(keyword):
+    seen, matches = set(), []
+    valid_count = pages = 0
+    model = None
+    query_vector = None
+    for start in range(1, MAX_PAGES + 1, CONCURRENCY):
+        page_numbers = list(range(start, min(start + CONCURRENCY, MAX_PAGES + 1)))
+        results = await asyncio.gather(
+            *(asyncio.to_thread(search, keyword, page) for page in page_numbers),
+            return_exceptions=True,
+        )
+        goods = []
+        exhausted = False
+        failed = False
+        for page, response in zip(page_numbers, results):
+            if isinstance(response, Exception):
+                print(f"第 {page} 頁請求失敗：{response}")
+                failed = True
+                continue
+            result, status = response
+            pages += 1
+            batch = result["rtnSearchData"].get("goodsInfoList", [])
+            if page == 1:
+                print(f"API 商品總數：{result.get('totalCnt', '未知')}")
+            if not batch:
+                exhausted = True
+            added = 0
+            for item in batch:
+                key = str(item.get("goodsCode") or item.get("goodsUrl") or item.get("goodsName"))
+                if key not in seen:
+                    seen.add(key)
+                    goods.append(item)
+                    added += 1
+            print(f"第 {page} 頁：新增 {added} 件（HTTP {status}）")
+        products = clean_products(goods)
+        valid_count += len(products)
+        if products:
+            if model is None:
+                try:
+                    from fastembed import TextEmbedding
+                    model = await asyncio.to_thread(TextEmbedding, MODEL)
+                    query_vector = await asyncio.to_thread(lambda: next(model.query_embed(normalize(keyword))))
+                except Exception as error:
+                    raise RuntimeError(f"Embedding 初始化失敗：{error}") from error
+            matches.extend(await asyncio.to_thread(relevant_products, keyword, products, model, query_vector))
+        print(f"累計有效商品：{valid_count}，符合條件：{len(matches)}")
+        if failed:
+            print("部分頁面請求失敗，停止後續請求；排名僅包含成功取得的商品。")
             break
-        added = 0
-        for item in batch:
-            key = str(item.get("goodsCode") or item.get("goodsUrl") or item.get("goodsName"))
-            if key not in seen:
-                seen.add(key)
-                goods.append(item)
-                added += 1
-        print(f"第 {page} 頁：新增 {added} 件（HTTP {status}）")
-        if not added:
+        if EARLY_STOP and len(matches) >= TOP_N:
+            print("已達排名數量，停止後續搜尋。")
             break
-        time.sleep(0.4)
-    return goods
+        if exhausted or not goods:
+            break
+        if page_numbers[-1] < MAX_PAGES:
+            await asyncio.sleep(0.4)
+    return matches, valid_count, pages
 
 
 def clean_products(goods):
@@ -127,7 +166,7 @@ def model_ids(text):
     }
 
 
-def relevant_products(keyword, products):
+def relevant_products(keyword, products, model, query_vector):
     query = normalize(keyword)
     storage = set(STORAGE.findall(query))
     models = model_ids(query)
@@ -154,10 +193,6 @@ def relevant_products(keyword, products):
         return []
 
     try:
-        from fastembed import TextEmbedding
-
-        model = TextEmbedding(MODEL)
-        query_vector = next(model.query_embed(query))
         vectors = model.embed([title for _, title in candidates])
         matches = []
         scores = []
@@ -185,12 +220,12 @@ def main():
         return
 
     try:
-        goods = collect_goods(keyword)
-        products = clean_products(goods)
-        matches = sorted(relevant_products(keyword, products),
-                         key=lambda item: (item["price"], -item["similarity"]))
-        print(f"有效商品：{len(products)}，符合搜尋條件：{len(matches)}")
-        print(f"\n已搜尋範圍內最低價 TOP {TOP_N}（最多 {MAX_PAGES} 頁）")
+        started = time.perf_counter()
+        matches, valid_count, pages = asyncio.run(collect_matches(keyword))
+        matches.sort(key=lambda item: (item["price"], -item["similarity"]))
+        print(f"有效商品：{valid_count}，符合搜尋條件：{len(matches)}")
+        print(f"搜尋完成：成功取得 {pages} 頁，耗時 {time.perf_counter() - started:.2f} 秒")
+        print(f"\n已搜尋範圍內最低價 TOP {TOP_N}（非全站最低價保證）")
         for index, item in enumerate(matches[:TOP_N], 1):
             print(f"\n排名：{index}\n商品：{item['name']}\n價格：NT${item['price']:,}"
                   f"\n語意相似度：{item['similarity']:.3f}\n商品庫存：{item['stock']}"
