@@ -14,18 +14,14 @@ from playwright.async_api import (
 )
 
 BASE_URL = "https://shopee.tw"
+BASE_DIR = Path(__file__).resolve().parent
 
-PROFILE_DIR = (
-    Path(__file__).resolve().parent / "shopee_profile"
-)
-
-OUTPUT_FILE = (
-    Path(__file__).resolve().parent / "shopee_results.json"
-)
+PROFILE_DIR = BASE_DIR / "shopee_profile"
+OUTPUT_FILE = BASE_DIR / "shopee_results.json"
 
 RENDER_TIMEOUT = 90
-CHECK_INTERVAL = 2
-STABLE_ROUNDS = 3
+CHECK_INTERVAL = 1
+STABLE_ROUNDS = 5
 TOP_N = 10
 
 RESULT_SELECTOR = ".shopee-search-item-result"
@@ -78,16 +74,10 @@ def parse_price(text):
 
 
 async def get_snapshot(page):
-    """批次讀取商品連結及其子元素。"""
-
     return await page.locator(
         PRODUCT_SELECTOR
     ).evaluate_all("""
         elements => elements.map(el => {
-
-            const children = Array.from(
-                el.querySelectorAll("*")
-            );
 
             const hasBox = node => {
                 const style = getComputedStyle(node);
@@ -101,27 +91,25 @@ async def get_snapshot(page):
                 );
             };
 
-            const parentVisible = hasBox(el);
-
-            const childVisible = children.some(hasBox);
-
-            const visible = parentVisible || childVisible;
+            const visible =
+                hasBox(el) ||
+                Array.from(
+                    el.querySelectorAll("*")
+                ).some(hasBox);
 
             return {
                 href: el.getAttribute("href"),
-                display: getComputedStyle(el).display,
-                parent_visible: parentVisible,
-                child_visible: childVisible,
                 visible: visible,
-                text: visible ? el.innerText.trim() : ""
+                text: visible
+                    ? el.innerText.trim()
+                    : ""
             };
         })
     """)
 
 
 def normalize_products(snapshot):
-    products = []
-    seen = set()
+    products = {}
 
     for item in snapshot:
 
@@ -171,81 +159,66 @@ def normalize_products(snapshot):
             f"{parsed.netloc}{parsed.path}"
         )
 
-        if url in seen:
-            continue
-
-        seen.add(url)
-
-        products.append({
+        products[url] = {
             "platform": "Shopee",
             "name": name,
             "price": price,
             "url": url
-        })
+        }
 
     return products
 
 
-async def wait_for_products(page, blocked):
+async def collect_products(page, blocked, cache):
     start = time.monotonic()
 
     previous_signature = None
     stable_count = 0
 
-    print("[INFO] 等待商品搜尋結果渲染")
+    print("[INFO] 開始增量收集商品")
 
     while time.monotonic() - start < RENDER_TIMEOUT:
 
-        if page.is_closed():
-            print("[INFO] 瀏覽器已關閉")
-            return []
-
         if blocked.is_set():
-            print("[WARNING] 存取受到限制")
-            return []
+            return "blocked"
+
+        if page.is_closed():
+            return "closed"
 
         if await requires_verification(page):
-            print("[WARNING] 網站要求登入或驗證")
-            return []
-
-        container_count = await page.locator(
-            RESULT_SELECTOR
-        ).count()
+            return "blocked"
 
         snapshot = await get_snapshot(page)
 
-        parent_count = sum(
-            item["parent_visible"]
-            for item in snapshot
+        if blocked.is_set():
+            return "blocked"
+
+        current_products = normalize_products(
+            snapshot
         )
 
-        child_count = sum(
-            item["child_visible"]
-            for item in snapshot
-        )
+        old_count = len(cache)
 
-        text_count = sum(
-            bool(item["text"])
-            for item in snapshot
-        )
+        # 更新已取得的商品資料
+        cache.update(current_products)
 
-        price_count = sum(
-            parse_price(item["text"]) is not None
-            for item in snapshot
-        )
-
-        products = normalize_products(snapshot)
+        new_count = len(cache) - old_count
 
         signature = tuple(sorted(
             (
-                product["url"],
+                url,
                 product["name"],
                 product["price"]
             )
-            for product in products
+            for url, product
+            in current_products.items()
         ))
 
-        if products and signature == previous_signature:
+        if (
+            current_products
+            and signature == previous_signature
+            and new_count == 0
+        ):
             stable_count += 1
         else:
             stable_count = 0
@@ -253,33 +226,27 @@ async def wait_for_products(page, blocked):
         elapsed = time.monotonic() - start
 
         print(
-            f"[DOM] {elapsed:.1f}s | "
-            f"容器：{container_count} | "
-            f"商品連結：{len(snapshot)} | "
-            f"可見父元素：{parent_count} | "
-            f"可見子元素：{child_count} | "
-            f"有效文字：{text_count} | "
-            f"有效價格：{price_count} | "
-            f"有效商品：{len(products)} | "
+            f"[RENDER] {elapsed:.1f}s | "
+            f"目前商品：{len(current_products)} | "
+            f"新增商品：{new_count} | "
+            f"累積商品：{len(cache)} | "
             f"穩定：{stable_count}/{STABLE_ROUNDS}"
         )
 
         if stable_count >= STABLE_ROUNDS:
-            print("[INFO] 商品內容已達穩定條件")
-            return products
+            return "stable"
 
         previous_signature = signature
 
         await asyncio.sleep(CHECK_INTERVAL)
 
-    print("[WARNING] 商品渲染等待逾時")
-    return []
+    return "timeout"
 
 
 def display_products(products):
     ranked = sorted(
         products,
-        key=lambda item: item["price"]
+        key=lambda product: product["price"]
     )
 
     print("\n" + "=" * 70)
@@ -298,14 +265,22 @@ def display_products(products):
     return ranked
 
 
-def save_products(products):
+def save_products(products, keyword, status):
+    result = {
+        "keyword": keyword,
+        "platform": "Shopee",
+        "collection_status": status,
+        "total": len(products),
+        "products": products
+    }
+
     with OUTPUT_FILE.open(
         "w",
         encoding="utf-8"
     ) as file:
 
         json.dump(
-            products,
+            result,
             file,
             ensure_ascii=False,
             indent=4
@@ -316,6 +291,10 @@ def save_products(products):
 
 async def search(keyword):
     start_time = time.perf_counter()
+
+    cache = {}
+    blocked = asyncio.Event()
+    status = "incomplete"
 
     search_url = (
         f"{BASE_URL}/search?"
@@ -335,7 +314,7 @@ async def search(keyword):
             }
         )
 
-        blocked = asyncio.Event()
+        page = None
 
         def monitor(response):
             parsed = urlsplit(response.url)
@@ -351,8 +330,6 @@ async def search(keyword):
                     f"[API] HTTP {response.status} "
                     f"| {parsed.path}"
                 )
-
-        page = None
 
         try:
             page = (
@@ -374,52 +351,33 @@ async def search(keyword):
             if response:
                 print(f"[INFO] HTTP {response.status}")
 
-            if blocked.is_set():
-                print("[WARNING] 存取受到限制")
-                return
+                if response.status in (401, 403, 429):
+                    blocked.set()
 
-            await select_language(page)
+            if not blocked.is_set():
+                await select_language(page)
 
-            products = await wait_for_products(
-                page,
-                blocked
-            )
-
-            if blocked.is_set() or page.is_closed():
-                return
-
-            if await requires_verification(page):
-                return
-
-            print(
-                f"\n[INFO] 成功擷取："
-                f"{len(products)} 件商品"
-            )
-
-            if products:
-                ranked = display_products(products)
-                save_products(ranked)
-
-            else:
-                print("[WARNING] 未取得有效商品資料")
-
-            elapsed = time.perf_counter() - start_time
-
-            print(f"[INFO] 總耗時：{elapsed:.2f} 秒")
-
-            if not page.is_closed():
-                await asyncio.to_thread(
-                    input,
-                    "\n按 Enter 關閉瀏覽器："
+                status = await collect_products(
+                    page,
+                    blocked,
+                    cache
                 )
 
+            if blocked.is_set():
+                status = "blocked"
+
         except PlaywrightTimeoutError:
-            print("[ERROR] 網頁載入逾時")
+            status = "timeout"
+            print("[WARNING] 網頁等待逾時")
 
         except PlaywrightError as error:
+
             if page is not None and page.is_closed():
+                status = "closed"
                 print("[INFO] 瀏覽器已關閉")
+
             else:
+                status = "error"
                 print(f"[ERROR] {error}")
 
         finally:
@@ -428,9 +386,47 @@ async def search(keyword):
             except PlaywrightError:
                 pass
 
+    # 瀏覽器關閉後仍可處理已取得的資料
+    if blocked.is_set() or status == "blocked":
+        print("[WARNING] 存取受限，停止處理")
+        return []
+
+    if status == "stable":
+        print("[INFO] 商品內容已達穩定條件")
+
+    elif status == "closed":
+        print("[INFO] 使用已收集的商品資料")
+
+    elif status == "timeout":
+        print("[WARNING] 等待逾時，輸出部分結果")
+
+    print(f"[INFO] 累積有效商品：{len(cache)} 件")
+
+    if not cache:
+        print("[WARNING] 未取得有效商品")
+        return []
+
+    ranked = display_products(
+        list(cache.values())
+    )
+
+    save_products(
+        ranked,
+        keyword,
+        status
+    )
+
+    elapsed = time.perf_counter() - start_time
+
+    print(f"[INFO] 總耗時：{elapsed:.2f} 秒")
+
+    return ranked
+
 
 def main():
-    keyword = input("請輸入商品名稱：").strip()
+    keyword = input(
+        "請輸入商品名稱："
+    ).strip()
 
     if not keyword:
         print("[ERROR] 商品名稱不得為空")
