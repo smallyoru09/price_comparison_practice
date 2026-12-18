@@ -1,7 +1,9 @@
 
+import argparse
 import asyncio
 import json
 import re
+import shutil
 import time
 
 from pathlib import Path
@@ -22,6 +24,7 @@ from playwright.async_api import (
 
 BASE_URL = "https://shopee.tw"
 SEARCH_URL = f"{BASE_URL}/search"
+ACCOUNT_PATH = "/user/account/profile"
 
 BASE_DIR = Path(__file__).resolve().parent
 PROFILE_DIR = BASE_DIR / "shopee_profile"
@@ -31,6 +34,7 @@ MAX_PAGES = 8
 MAX_CONCURRENT_PAGES = 4
 
 PAGE_TIMEOUT = 10
+LOGIN_TIMEOUT = 10 * 60
 CHECK_INTERVAL = 0.5
 SCROLL_DISTANCE = 1500
 STABLE_ROUNDS = 3
@@ -743,6 +747,70 @@ def save_products(
 
 
 # ==========================================
+# 手動登入與搜尋共用瀏覽器設定檔
+# ==========================================
+
+async def open_browser(playwright, *, headless):
+    executable_path = None
+    if not Path(playwright.chromium.executable_path).is_file():
+        executable_path = shutil.which("chromium") or shutil.which("chromium-browser")
+
+    return await playwright.chromium.launch_persistent_context(
+        user_data_dir=str(PROFILE_DIR),
+        headless=headless,
+        executable_path=executable_path,
+        locale="zh-TW",
+        timezone_id="Asia/Taipei",
+        viewport={"width": 1440, "height": 900},
+    )
+
+
+async def wait_for_login(context):
+    page = context.pages[0] if context.pages else await context.new_page()
+    account_url = f"{BASE_URL}{ACCOUNT_PATH}"
+
+    async def check_account():
+        response = await page.goto(account_url, wait_until="domcontentloaded")
+        if response and response.status >= 400:
+            raise RuntimeError(f"蝦皮帳戶頁回傳 HTTP {response.status}，搜尋尚未開始。")
+
+    await check_account()
+    print(f"[INFO] 如需登入，請在蝦皮視窗操作。最多等待 {LOGIN_TIMEOUT // 60} 分鐘。")
+    deadline = time.monotonic() + LOGIN_TIMEOUT
+    rechecked_urls = set()
+
+    while not page.is_closed() and time.monotonic() < deadline:
+        current_url = page.url
+        current = urlsplit(current_url)
+        if current.hostname == "shopee.tw":
+            path = current.path.rstrip("/")
+            if path == ACCOUNT_PATH:
+                profile = page.get_by_text("我的檔案", exact=True).first
+                if await profile.is_visible() and await check_access(page, asyncio.Event()):
+                    print("[INFO] 已確認蝦皮登入狀態。")
+                    return True
+            elif not path.startswith(("/verify", "/buyer/login")) and current_url not in rechecked_urls:
+                # 登入可能跳回首頁，重新確認能否開啟帳戶頁。
+                rechecked_urls.add(current_url)
+                await check_account()
+
+        await asyncio.sleep(1)
+
+    message = "登入視窗已關閉" if page.is_closed() else "等待登入逾時"
+    print(f"[WARNING] {message}，搜尋尚未開始。")
+    return False
+
+
+async def login():
+    async with async_playwright() as playwright:
+        context = await open_browser(playwright, headless=False)
+        try:
+            await wait_for_login(context)
+        finally:
+            await context.close()
+
+
+# ==========================================
 # 主搜尋流程
 # ==========================================
 
@@ -759,19 +827,14 @@ async def search(keyword):
 
     async with async_playwright() as p:
 
-        context = await p.chromium.launch_persistent_context(
-            user_data_dir=str(PROFILE_DIR),
-            headless=False,
-            locale="zh-TW",
-            timezone_id="Asia/Taipei",
-            viewport={
-                "width": 1440,
-                "height": 900
-            }
-        )
+        context = await open_browser(p, headless=False)
 
         try:
 
+            if not await wait_for_login(context):
+                return []
+
+            crawl_start = time.perf_counter()
             products, page_statuses = await collect_all_pages(
                 context,
                 blocked,
@@ -791,11 +854,11 @@ async def search(keyword):
 
     if blocked.is_set():
 
-        print("[WARNING] 存取受限，搜尋已停止")
+        print("[WARNING] 存取受限，搜尋已停止。若需重新登入，請使用 --login。")
 
         return []
 
-    crawl_time = time.perf_counter() - start_time
+    crawl_time = time.perf_counter() - crawl_start
 
     print(
         f"[INFO] 網頁擷取耗時："
@@ -850,17 +913,21 @@ async def search(keyword):
 
 def main():
 
-    keyword = input(
-        "請輸入商品名稱："
-    ).strip()
-
-    if not keyword:
-
-        print("[ERROR] 商品名稱不得為空")
-
-        return
+    parser = argparse.ArgumentParser(description="搜尋蝦皮商品")
+    parser.add_argument("--login", action="store_true", help="開啟瀏覽器手動登入")
+    args = parser.parse_args()
 
     try:
+
+        if args.login:
+            asyncio.run(login())
+            return
+
+        keyword = input("請輸入商品名稱：").strip()
+
+        if not keyword:
+            print("[ERROR] 商品名稱不得為空")
+            return
 
         asyncio.run(search(keyword))
 
