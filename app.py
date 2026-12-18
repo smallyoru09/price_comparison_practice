@@ -1,6 +1,6 @@
 import asyncio
 from typing import Literal
-from product_filter import match_product, MIN_SIMILARITY
+from product_filter import correct_phone_spelling, match_product, MIN_SIMILARITY
 from price_normalizer import attributes
 import math
 import threading
@@ -40,6 +40,7 @@ def pchome_matches(keyword):
     return momo.relevant_products(keyword, products, model, vector)
 
 async def run_platform(platform, keyword, body):
+    keyword = correct_phone_spelling(keyword)
     if platform == 'MOMO':
         rows, _, _ = await momo.collect_matches(keyword)
     elif platform == 'PChome':

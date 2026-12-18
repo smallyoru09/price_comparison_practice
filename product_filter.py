@@ -47,9 +47,7 @@ HEADPHONE_ACCESSORIES = {
     "parts": r"單[耳隻邊](?!模式|使用|播放|通話|可用)|左耳單品|右耳單品|補單|零件|替換件|空盒|原廠外盒",
     "stand": r"支架|掛架|耳機架|\bheadphone stand\b",
 }
-HEADPHONE_ACCESSORIES = {
-    key: re.compile(pattern) for key, pattern in HEADPHONE_ACCESSORIES.items()
-}
+HEADPHONE_ACCESSORIES = {key: re.compile(pattern) for key, pattern in HEADPHONE_ACCESSORIES.items()}
 INCLUDED_CASE = re.compile(
     r"(?<![不無无])(?:含|內附|隨附|附有|附|配備|標配|搭配|with)\s*"
     r"(?:(?:[a-z0-9-]+|原廠|無線|磁吸|有線|快充)\s*){0,6}"
@@ -60,6 +58,111 @@ HEADPHONE_LABEL = re.compile(
     r"jabra|jbl|beats|wireless|bluetooth|tws|earbuds?|earphones?|headphones?|headsets?)\b|"
     r"蘋果|索尼|三星|原廠|藍牙|無線|真無線|入耳式|頭戴式|耳罩式|耳機"
 )
+
+PHONE_WORD = re.compile(r"手機|智慧型手機|\b(?:smartphone|cell ?phone)\b")
+IPHONE_TYPO = re.compile(r"(?<![a-z0-9])(?:ipone|iphome)(?=\s*\d)", re.IGNORECASE)
+PHONE_FAMILY = (
+    r"iphone|galaxy\s*(?:z\s*(?:fold|flip)|note|[samf])|pixel|xiaomi|小米|"
+    r"redmi(?:\s*note)?|紅米(?:\s*note)?|poco\s*[fmxc]|reno|find\s*[xn]|"
+    r"vivo\s*[xvys]|iqoo(?:\s*neo)?|realme|oneplus|xperia|zenfone|rog\s*phone|"
+    r"moto\s*(?:edge|g)|motorola\s*edge"
+)
+PHONE_EDITION = r"pro[\s-]*max|pro[\s-]*plus|pro\+|ultra|plus|mini|lite|edge|max|prime|pro|fe|air|viii|vii|vi|iv|iii|ii|v|i|t|a|e|s|\+"
+PHONE_MODEL = re.compile(
+    rf"(?<![a-z0-9])(?P<family>{PHONE_FAMILY})[\s-]*"
+    r"(?P<number>\d{1,3}|xs|xr|x|se)"
+    rf"(?:[\s-]*(?P<edition>{PHONE_EDITION}))?"
+    r"(?![a-z0-9])"
+)
+PHONE_STORAGE = re.compile(r"(?<!\d)(\d+)\s*(gb|tb)(?![a-z])")
+PHONE_MODEL_LIST = re.compile(
+    rf"\s*[/、~～]\s*(?:\d{{1,2}}(?!\d|\s*(?:gb|tb))|{PHONE_EDITION}(?![a-z0-9]))"
+)
+PHONE_USED = re.compile(r"二手|中古|福利品|整新機|翻新機|展示機|\b(?:used|pre-owned|refurbished)\b")
+PHONE_NON_BODY = re.compile(
+    r"手機[殼套膜]|保護[殼套貼膜]|防摔[殼套]|皮套|矽膠套|空壓殼|背蓋|外殼|"
+    r"鏡頭[貼膜蓋]|鏡頭保護|玻璃[貼膜]|鋼化[貼膜]|螢幕[貼膜]|滿版玻璃|"
+    r"轉接[線頭環器座]|濾鏡轉接|音源[線轉]|充電[器線頭座]|快充頭|傳輸線|"
+    r"行動電源|手機支架|車用支架|磁吸支架|自拍棒|掛繩|防塵塞|散熱器|手機配件|"
+    r"替換電池|電池更換|螢幕總成|零件機|拆機件|模型機|展示模型|空盒|原廠外盒|"
+    r"僅盒裝|維修服務|手機收購|收購手機|高價收購|代購服務|訂金|押金|月租方案|"
+    r"\b(?:screen protector|lens protector|phone case|charging cable|power bank|adapter)\b"
+)
+PHONE_COMPATIBILITY = re.compile(
+    rf"(?:適用(?:於)?|相容|兼容|適配|\bcompatible with\b|\bfor\b)\s*"
+    rf"(?:(?:apple|蘋果|samsung|三星|google|sony)\s*)?(?:{PHONE_FAMILY})"
+)
+
+
+def correct_phone_spelling(text):
+    return IPHONE_TYPO.sub("iPhone", text)
+
+
+def phone_text(text):
+    text = correct_phone_spelling(text).casefold()
+    text = re.sub(r"(?<![a-z0-9])(?:samsung|三星)\s*(?=[samf]\s*\d)", "galaxy ", text)
+    return re.sub(r"(?<=[a-z])(?=\d+\s*(?:gb|tb)(?![a-z]))", " ", text)
+
+
+def phone_models(text):
+    models = set()
+    for match in PHONE_MODEL.finditer(text):
+        family = re.sub(r"\s+", "", match["family"])
+        family = {"小米": "xiaomi", "紅米": "redmi", "紅米note": "redminote",
+                  "motorolaedge": "motoedge"}.get(family, family)
+        edition = re.sub(r"[\s-]+", "", match["edition"] or "")
+        edition = {"+": "plus", "pro+": "proplus"}.get(edition, edition)
+        models.add((family, match["number"], edition))
+    return models
+
+
+def phone_match(query, title):
+    query, title = phone_text(query), phone_text(title)
+    requested = phone_models(query)
+    if not requested and not PHONE_WORD.search(query):
+        return None
+
+    # 明確搜尋零件、配件或耳機時，交還原本的商品類型篩選。
+    if PHONE_NON_BODY.search(query) or HEADPHONE_WORD.search(query):
+        return None
+
+    # 已明確標成隨機附帶的物品，不用來判斷主商品。
+    title = re.split(r"\s*(?:[（(【]|\s)(?:含|附|搭贈)\s*", title, maxsplit=1)[0]
+    if PHONE_NON_BODY.search(title) or PHONE_COMPATIBILITY.search(title) or HEADPHONE_WORD.search(title):
+        return False
+
+    found = phone_models(title)
+    if requested:
+        if found != requested:
+            return False
+        if any(PHONE_MODEL_LIST.match(title, match.end()) for match in PHONE_MODEL.finditer(title)):
+            return False
+    elif not found and not PHONE_WORD.search(title):
+        return False
+
+    requested_storage = set(PHONE_STORAGE.findall(query))
+    if requested_storage:
+        title_storage = set(PHONE_STORAGE.findall(title))
+        if any(unit == "tb" or int(size) >= 64 for size, unit in requested_storage):
+            # 手機標題常同時顯示 RAM 和儲存容量，例如 12GB + 256GB。
+            title_storage = {
+                (size, unit) for size, unit in title_storage
+                if unit == "tb" or int(size) >= 64 or (size, unit) in requested_storage
+            }
+        if title_storage != requested_storage:
+            return False
+    if PHONE_USED.search(query) and not PHONE_USED.search(title):
+        return False
+
+    if requested:
+        remaining = PHONE_MODEL.sub("", query)
+        remaining = PHONE_STORAGE.sub("", remaining)
+        remaining = PHONE_USED.sub("", remaining)
+        remaining = PHONE_WORD.sub("", remaining)
+        remaining = re.sub(r"\b(?:apple|samsung|google|sony|oppo|asus)\b|蘋果|三星|索尼|華碩", "", remaining)
+        if not re.search(r"[a-z0-9\u3400-\u9fff]", remaining):
+            return True
+    return None
 
 
 def normalize(text):
@@ -82,9 +185,7 @@ def milk_kind(text):
 
 
 def headphone_text(text):
-    text = GENERATION.sub(
-        lambda match: f" {match[1].translate(GENERATION_DIGITS)} ", text
-    )
+    text = GENERATION.sub(lambda match: f" {match[1].translate(GENERATION_DIGITS)} ", text)
     text = re.sub(r"\b(\d+)(?:st|nd|rd|th)\s*(?:gen(?:eration)?\b)?", r"\1", text)
     roman = {"ii": "2", "iii": "3", "iv": "4"}
     return re.sub(r"\b(?:iii|ii|iv)\b", lambda match: roman[match[0]], text)
@@ -117,19 +218,19 @@ def headphone_match(query, title, exclude):
     if not found and not HEADPHONE_WORD.search(title):
         return False
 
-    for family, generation, edition in requested:
-        if not any(
-            candidate_family == family
-            and (not generation or candidate_generation == generation)
-            and (not (generation or edition) or candidate_edition == edition)
-            for candidate_family, candidate_generation, candidate_edition in found
-        ):
-            return False
+    # 同一個標題列出數代相容型號時，不能當作單一型號的耳機本體。
+    if requested:
+        for family, generation, edition in requested:
+            if not any(
+                candidate_family == family
+                and (not generation or candidate_generation == generation)
+                and (not (generation or edition) or candidate_edition == edition)
+                for candidate_family, candidate_generation, candidate_edition in found
+            ):
+                return False
 
     title_without_included_case = INCLUDED_CASE.sub("", title)
-    wanted_parts = {
-        key for key, pattern in HEADPHONE_ACCESSORIES.items() if pattern.search(query)
-    }
+    wanted_parts = {key for key, pattern in HEADPHONE_ACCESSORIES.items() if pattern.search(query)}
     listed_parts = {
         key for key, pattern in HEADPHONE_ACCESSORIES.items()
         if pattern.search(title_without_included_case)
@@ -138,13 +239,12 @@ def headphone_match(query, title, exclude):
         if not wanted_parts.issubset(listed_parts):
             return False
     elif exclude:
-        # 多個相容型號或明確的配件名稱會排除於本體比價之外。
         if listed_parts or len(found) > 1 or any(
             MODEL_LIST.match(title, match.end()) for match in FAMILY_MODEL.finditer(title)
         ):
             return False
 
-    # 查詢沒有其他規格時，將同一型號的不同寫法視為精確命中。
+    # 只在查詢明確指定型號且沒有額外規格時，將不同寫法視為精確命中。
     rest = CODE_MODEL.sub("", FAMILY_MODEL.sub("", query))
     for part in wanted_parts:
         rest = HEADPHONE_ACCESSORIES[part].sub("", rest)
@@ -156,49 +256,37 @@ def headphone_match(query, title, exclude):
 
 
 def match_product(keyword, name, score, mode="auto", exclude=True, threshold=0.60):
-    q, title = normalize(keyword), normalize(name)
+    q, title = normalize(correct_phone_spelling(keyword)), normalize(name)
     main = re.split(r"加贈|附贈|贈送|隨附|\s+送(?=[\u3400-\u9fff])", title, maxsplit=1)[0]
     qt, tt = tokens(q), set(tokens(main))
     if not qt:
         return False
 
+    # 商品型態優先於字面命中及語意分數，廣泛模式也保留此限制。
     kind = milk_kind(q)
     if kind and milk_kind(main) != kind:
         return False
 
-    headphone = headphone_match(q, main, exclude)
+    phone = phone_match(q, main)
+    if phone is False:
+        return False
+
+    headphone = headphone_match(q, main, exclude) if phone is None else None
     if headphone is False:
         return False
 
     compact = lambda s: re.sub(r"[^a-z0-9\u3400-\u9fff]", "", s)
-    exact = (
-        headphone is True
-        or compact(q) in compact(main)
-        or (kind == "liquid" and q in {"牛奶", "牛乳", "milk"})
-    )
+    exact = phone is True or headphone is True or compact(q) in compact(main) or (kind == "liquid" and q in {"牛奶", "牛乳", "milk"})
     coverage = sum(t in tt if t.isascii() else t in main for t in qt) / len(qt)
-
     # 型號、容量與版本不可只靠語意相似度。
-    required = [
-        t for t in qt
-        if any(c.isdigit() for c in t)
-        or t in {"pro", "max", "ultra", "plus", "mini", "lite", "ti", "xt"}
-    ]
+    required = [t for t in qt if any(c.isdigit() for c in t) or t in {"pro", "max", "ultra", "plus", "mini", "lite", "ti", "xt"}]
     if required and not exact and (not all(t in tt for t in required) or coverage < 1):
         return False
-
-    accessories = (
-        "鼠貼", "防滑貼", "保護殼", "保護貼", "收納包", "替換芯", "濾芯",
-        "滑鼠墊", "充電線", "空瓶", "造型水壺", "screen protector", "mouse skates", "grip tape",
-    )
-    if exclude and any(t in main and t not in q for t in accessories):
+    accessories = ("鼠貼", "防滑貼", "保護殼", "保護貼", "收納包", "替換芯", "濾芯", "滑鼠墊", "充電線", "空瓶", "造型水壺", "screen protector", "mouse skates", "grip tape")
+    if phone is not True and exclude and any(t in main and t not in q for t in accessories):
         return False
     if mode == "exact":
         return exact or coverage == 1
     if mode == "broad":
         return exact or score >= threshold
-    return (
-        exact
-        or (coverage == 1 and score >= threshold - 0.15)
-        or (not required and score >= max(threshold, 0.75))
-    )
+    return exact or (coverage == 1 and score >= threshold - 0.15) or (not required and score >= max(threshold, 0.75))
