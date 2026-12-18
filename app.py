@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 import momo_crawler as momo
 import pchome_crawler as pchome
@@ -15,6 +16,7 @@ import shopee_crawler as shopee
 
 app = FastAPI(title='智慧比價')
 ROOT = Path(__file__).resolve().parent
+app.mount('/static', StaticFiles(directory=ROOT / 'static'), name='static')
 lock = threading.Lock()
 
 class Search(BaseModel):

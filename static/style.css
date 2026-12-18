@@ -1,0 +1,157 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: #f4f6fa;
+  color: #17243a;
+  font:
+    16px system-ui,
+    sans-serif;
+}
+main {
+  max-width: 1050px;
+  margin: auto;
+  padding: 32px 20px;
+}
+header {
+  font-weight: 800;
+  letter-spacing: 2px;
+  color: #176b61;
+}
+h1 {
+  font-size: clamp(28px, 5vw, 48px);
+  margin: 36px 0 8px;
+}
+p {
+  color: #64748b;
+  line-height: 1.6;
+}
+.panel {
+  background: white;
+  border: 1px solid #e1e7ef;
+  border-radius: 18px;
+  padding: 24px;
+  margin: 24px 0;
+}
+form .search {
+  display: flex;
+  gap: 10px;
+}
+input[type='text'] {
+  flex: 1;
+  min-width: 0;
+  padding: 15px;
+  border: 1px solid #b9c6d4;
+  border-radius: 9px;
+  font: inherit;
+}
+button {
+  background: #176b61;
+  color: white;
+  border: 0;
+  border-radius: 9px;
+  padding: 12px 22px;
+  font: inherit;
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.5;
+}
+label {
+  display: inline-block;
+  margin: 18px 20px 0 0;
+}
+#statuses {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.status {
+  flex: 1;
+  min-width: 160px;
+  background: #edf2f7;
+  padding: 14px;
+  border-radius: 10px;
+}
+.item {
+  display: grid;
+  grid-template-columns: 42px 1fr auto;
+  gap: 14px;
+  align-items: center;
+  border-bottom: 1px solid #e1e7ef;
+  padding: 18px 0;
+}
+.price {
+  font-size: 22px;
+  font-weight: 800;
+  color: #176b61;
+}
+.meta {
+  font-size: 13px;
+  color: #64748b;
+  margin-top: 6px;
+}
+a {
+  color: #176b61;
+}
+select {
+  padding: 9px;
+  border: 1px solid #ccd5df;
+  border-radius: 8px;
+  background: white;
+}
+#message {
+  margin: 12px 0 0;
+  white-space: pre-line;
+}
+
+#statuses:not(:empty) {
+  margin-top: 12px;
+}
+@media (max-width: 520px) {
+  .item {
+    grid-template-columns: 28px 1fr;
+  }
+  .cost {
+    grid-column: 2;
+  }
+  .panel {
+    padding: 16px;
+  }
+}
+
+.keyword-field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.keyword-field input {
+  width: 100%;
+}
+.suggestions {
+  position: absolute;
+  z-index: 2;
+  inset: 100% 0 auto;
+  margin: 5px 0 0;
+  padding: 4px;
+  list-style: none;
+  background: #fff;
+  border: 1px solid #b9c6d4;
+  border-radius: 9px;
+  box-shadow: 0 5px 14px #17243a1a;
+  max-height: min(19rem, 45vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.suggestions li {
+  padding: 10px 12px;
+  border-radius: 5px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.suggestions li:hover,
+.suggestions li[aria-selected='true'] {
+  background: #edf5f3;
+  color: #12554d;
+}
