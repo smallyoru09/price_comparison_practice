@@ -1,3 +1,4 @@
+
 import argparse
 import asyncio
 import json
@@ -76,41 +77,38 @@ def build_page_url(keyword, page_index):
 # 檢查網頁存取狀態
 # ==========================================
 
-class AccessStop(asyncio.Event):
-    prompt_page: int | None = None
+async def check_access(page, blocked):
 
-    def request_user(self, page_index):
-        if not self.is_set():
-            self.prompt_page = page_index
-            self.set()
-
-    def deny(self):
-        self.prompt_page = None
-        self.set()
-
-
-async def has_access_prompt(page):
-    url = urlsplit(page.url)
-    if url.scheme != "https" or url.hostname != "shopee.tw":
+    if page.is_closed():
         return False
 
-    if url.path.rstrip("/") == "/verify" or url.path.startswith(("/verify/", "/buyer/login")):
-        return True
-
-    text = re.compile(r"^(?:安全性驗證|安全驗證|人機驗證|請完成安全性驗證|請完成人機驗證)$")
-    return await page.get_by_text(text).first.is_visible()
-
-
-async def check_access(page, blocked, page_index):
-    if page.is_closed() or blocked.is_set():
+    if blocked.is_set():
         return False
 
-    if await has_access_prompt(page):
-        blocked.request_user(page_index)
-        print("[WARNING] 網站要求登入或人工驗證")
+    path = urlsplit(page.url).path
+
+    if "/verify/" in path or "/buyer/login" in path:
+
+        blocked.set()
+
+        print("[WARNING] 網站要求登入或驗證")
+
         return False
 
-    return not blocked.is_set()
+    verification = page.get_by_text(
+        "安全性驗證",
+        exact=True
+    ).first
+
+    if await verification.is_visible():
+
+        blocked.set()
+
+        print("[WARNING] 偵測到安全性驗證")
+
+        return False
+
+    return True
 
 
 # ==========================================
@@ -315,10 +313,8 @@ async def collect_page(
 
         start = time.monotonic()
         status = "incomplete"
-        access_rejected = False
 
         def monitor(response):
-            nonlocal access_rejected
 
             parsed = urlsplit(response.url)
 
@@ -327,9 +323,7 @@ async def collect_page(
 
             if response.status in (401, 403, 429):
 
-                access_rejected = True
-                if response.status == 429:
-                    blocked.deny()
+                blocked.set()
 
                 print(
                     f"[PAGE {page_number}] "
@@ -363,13 +357,13 @@ async def collect_page(
                     f"HTTP {response.status}"
                 )
 
-                if response.status == 429:
-                    blocked.deny()
+                if response.status in (401, 403, 429):
+
+                    blocked.set()
+
                     return "blocked"
 
-                if response.status in (401, 403):
-                    access_rejected = True
-                elif response.status >= 400:
+                if response.status >= 400:
                     return "http_error"
 
             stable_count = 0
@@ -377,12 +371,8 @@ async def collect_page(
 
             while not blocked.is_set():
 
-                if not await check_access(page, blocked, page_index):
+                if not await check_access(page, blocked):
                     return "blocked" if blocked.is_set() else "closed"
-
-                if access_rejected:
-                    blocked.deny()
-                    return "blocked"
 
                 parsed = urlsplit(page.url)
                 params = parse_qs(parsed.query)
@@ -458,12 +448,8 @@ async def collect_page(
 
                 if cache and not state["atBottom"]:
 
-                    if not await check_access(page, blocked, page_index):
+                    if not await check_access(page, blocked):
                         return "blocked" if blocked.is_set() else "closed"
-
-                    if access_rejected:
-                        blocked.deny()
-                        return "blocked"
 
                     await auto_scroll(page)
 
@@ -556,15 +542,6 @@ async def collect_all_pages(
         MAX_CONCURRENT_PAGES
     )
 
-    # 第一頁先確認能正常存取，再並行開啟其餘搜尋分頁。
-    results = await asyncio.gather(
-        collect_page(context, semaphore, blocked, keyword, 0),
-        return_exceptions=True,
-    )
-    if blocked.is_set():
-        print("[WARNING] 網站限制存取，停止所有任務")
-        return [], []
-
     tasks = [
         collect_page(
             context,
@@ -573,13 +550,13 @@ async def collect_all_pages(
             keyword,
             page_index
         )
-        for page_index in range(1, MAX_PAGES)
+        for page_index in range(MAX_PAGES)
     ]
 
-    results.extend(await asyncio.gather(
+    results = await asyncio.gather(
         *tasks,
         return_exceptions=True
-    ))
+    )
 
     if blocked.is_set():
 
@@ -788,57 +765,39 @@ async def open_browser(playwright, *, headless):
     )
 
 
-async def wait_for_user_access(context, keyword=None, page_index=0):
+async def wait_for_login(context):
     page = context.pages[0] if context.pages else await context.new_page()
-    target_url = f"{BASE_URL}{ACCOUNT_PATH}" if keyword is None else build_page_url(keyword, page_index)
-    target_path = urlsplit(target_url).path
+    account_url = f"{BASE_URL}{ACCOUNT_PATH}"
 
-    async def open_target():
-        response = await page.goto(target_url, wait_until="domcontentloaded")
-        if not response or response.status < 400:
-            return True
-        if response.status in (401, 403) and await has_access_prompt(page):
-            return True
-        print(f"[WARNING] 蝦皮回傳 HTTP {response.status}，停止搜尋。")
-        return False
+    async def check_account():
+        response = await page.goto(account_url, wait_until="domcontentloaded")
+        if response and response.status >= 400:
+            raise RuntimeError(f"蝦皮帳戶頁回傳 HTTP {response.status}，搜尋尚未開始。")
 
-    if not await open_target():
-        return False
-    print(f"[INFO] 請在蝦皮視窗完成登入或人工驗證。最多等待 {LOGIN_TIMEOUT // 60} 分鐘。")
+    await check_account()
+    print(f"[INFO] 如需登入，請在蝦皮視窗操作。最多等待 {LOGIN_TIMEOUT // 60} 分鐘。")
     deadline = time.monotonic() + LOGIN_TIMEOUT
     rechecked_urls = set()
 
     while not page.is_closed() and time.monotonic() < deadline:
         current_url = page.url
         current = urlsplit(current_url)
-        if current.scheme == "https" and current.hostname == "shopee.tw" and not await has_access_prompt(page):
+        if current.hostname == "shopee.tw":
             path = current.path.rstrip("/")
-            params = parse_qs(current.query)
-            at_target = path == target_path and (
-                keyword is None or (
-                    params.get("keyword") == [keyword]
-                    and params.get("page", ["0"]) == [str(page_index)]
-                )
-            )
-            if at_target:
-                if keyword is None:
-                    ready = page.get_by_text("我的檔案", exact=True).first
-                else:
-                    empty = page.get_by_text(re.compile(r"^找不到(?:相關)?商品$"))
-                    ready = page.locator(RESULT_SELECTOR).or_(empty).first
-                if await ready.is_visible():
-                    print("[INFO] 已確認可以存取蝦皮頁面。")
+            if path == ACCOUNT_PATH:
+                profile = page.get_by_text("我的檔案", exact=True).first
+                if await profile.is_visible() and await check_access(page, asyncio.Event()):
+                    print("[INFO] 已確認蝦皮登入狀態。")
                     return True
-            elif current_url not in rechecked_urls:
-                # 登入或驗證後可能跳回首頁，重新開啟目標頁確認存取。
+            elif not path.startswith(("/verify", "/buyer/login")) and current_url not in rechecked_urls:
+                # 登入可能跳回首頁，重新確認能否開啟帳戶頁。
                 rechecked_urls.add(current_url)
-                if not await open_target():
-                    return False
+                await check_account()
 
         await asyncio.sleep(1)
 
-    message = "操作視窗已關閉" if page.is_closed() else "等待登入或驗證逾時"
-    print(f"[WARNING] {message}，停止搜尋。")
+    message = "登入視窗已關閉" if page.is_closed() else "等待登入逾時"
+    print(f"[WARNING] {message}，搜尋尚未開始。")
     return False
 
 
@@ -846,7 +805,7 @@ async def login():
     async with async_playwright() as playwright:
         context = await open_browser(playwright, headless=False)
         try:
-            await wait_for_user_access(context)
+            await wait_for_login(context)
         finally:
             await context.close()
 
@@ -859,6 +818,8 @@ async def search(keyword):
 
     start_time = time.perf_counter()
 
+    blocked = asyncio.Event()
+
     print(f"[INFO] 搜尋商品：{keyword}")
     print(f"[INFO] 最大頁數：{MAX_PAGES}")
     print(f"[INFO] 並行數量：{MAX_CONCURRENT_PAGES}")
@@ -866,34 +827,36 @@ async def search(keyword):
 
     async with async_playwright() as p:
 
-        for attempt in range(2):
-            blocked = AccessStop()
-            context = await open_browser(p, headless=True)
+        context = await open_browser(p, headless=False)
 
-            try:
-                crawl_start = time.perf_counter()
-                products, page_statuses = await collect_all_pages(context, blocked, keyword)
-            finally:
-                try:
-                    await context.close()
-                except PlaywrightError:
-                    pass
+        try:
 
-            if not blocked.is_set():
-                break
-            if attempt or blocked.prompt_page is None:
-                print("[WARNING] 蝦皮仍限制存取，停止搜尋。")
+            if not await wait_for_login(context):
                 return []
 
-            context = await open_browser(p, headless=False)
+            crawl_start = time.perf_counter()
+            products, page_statuses = await collect_all_pages(
+                context,
+                blocked,
+                keyword
+            )
+
+        finally:
+
             try:
-                if not await wait_for_user_access(context, keyword, blocked.prompt_page):
-                    return []
-            finally:
-                try:
-                    await context.close()
-                except PlaywrightError:
-                    pass
+
+                await context.close()
+
+            except PlaywrightError:
+                pass
+
+            print("[INFO] 瀏覽器已關閉")
+
+    if blocked.is_set():
+
+        print("[WARNING] 存取受限，搜尋已停止。若需重新登入，請使用 --login。")
+
+        return []
 
     crawl_time = time.perf_counter() - crawl_start
 
